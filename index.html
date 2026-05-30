@@ -1,0 +1,1136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Radar Control Surface</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg: #05080d;
+      --panel: rgba(9, 14, 23, 0.82);
+      --panel-border: rgba(145, 174, 204, 0.18);
+      --text: #edf4ff;
+      --muted: #8da2ba;
+      --cyan: #84d8ff;
+      --grid: rgba(123, 213, 255, 0.18);
+      --amber: #ff7a18;
+      --amber-soft: rgba(255, 122, 24, 0.28);
+      --red: #ff4d37;
+      --red-soft: rgba(255, 77, 55, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      padding: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 20% 15%, rgba(255, 124, 28, 0.16), transparent 28%),
+        radial-gradient(circle at 78% 8%, rgba(112, 214, 255, 0.08), transparent 22%),
+        radial-gradient(circle at 50% 90%, rgba(255, 92, 44, 0.12), transparent 25%),
+        linear-gradient(160deg, #030507 0%, #071018 50%, #04070c 100%);
+      color: var(--text);
+      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+      background-size: 100% 4px, 4px 100%;
+      mix-blend-mode: screen;
+      opacity: 0.18;
+    }
+
+    main {
+      width: min(100%, 1100px);
+      background:
+        linear-gradient(180deg, rgba(18, 27, 41, 0.88), rgba(8, 12, 20, 0.9)),
+        radial-gradient(circle at top, rgba(255, 122, 24, 0.08), transparent 35%);
+      border: 1px solid var(--panel-border);
+      border-radius: 24px;
+      padding: clamp(12px, 1.2vw, 20px);
+      box-shadow:
+        0 30px 90px rgba(0, 0, 0, 0.45),
+        inset 0 1px 0 rgba(255, 255, 255, 0.05),
+        inset 0 -30px 60px rgba(0, 0, 0, 0.2);
+      position: relative;
+      overflow: hidden;
+      backdrop-filter: blur(10px);
+    }
+
+    main::after {
+      content: "";
+      position: absolute;
+      inset: auto -15% -40% auto;
+      width: 380px;
+      height: 380px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255, 122, 24, 0.12), transparent 72%);
+      pointer-events: none;
+    }
+
+    .header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      position: relative;
+      z-index: 1;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.18em;
+      background: rgba(255, 122, 24, 0.12);
+      color: #ffd7b0;
+      border: 1px solid rgba(255, 160, 95, 0.2);
+    }
+
+    h1 {
+      margin: 12px 0 8px;
+      font-size: clamp(1.8rem, 3vw, 3rem);
+      line-height: 1;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .subtitle {
+      margin: 0;
+      max-width: 660px;
+      color: var(--muted);
+      line-height: 1.55;
+      font-size: 0.98rem;
+    }
+
+    .actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+    }
+
+    button {
+      border: none;
+      border-radius: 14px;
+      padding: 13px 18px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: white;
+      cursor: pointer;
+      background: linear-gradient(135deg, #ff6139, #ff8b17);
+      box-shadow: 0 10px 30px rgba(255, 90, 45, 0.35);
+      transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+    }
+
+    button:hover {
+      transform: translateY(-1px);
+      filter: brightness(1.03);
+      box-shadow: 0 14px 34px rgba(255, 90, 45, 0.42);
+    }
+
+    button:active {
+      transform: translateY(1px) scale(0.99);
+    }
+
+    .status-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 180px;
+    }
+
+    .status-pill,
+    .hud-chip,
+    .info-card {
+      border: 1px solid rgba(132, 216, 255, 0.12);
+      background: rgba(9, 16, 26, 0.72);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      backdrop-filter: blur(8px);
+    }
+
+    .status-pill {
+      border-radius: 14px;
+      padding: 10px 14px;
+      font-size: 0.85rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      justify-content: center;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    .status-pill.alarm {
+      color: #ffd1cb;
+      border-color: rgba(255, 86, 60, 0.32);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.04),
+        0 0 30px rgba(255, 86, 60, 0.12);
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #8092a6;
+      box-shadow: 0 0 0 0 rgba(128, 146, 166, 0.2);
+    }
+
+    .dot.online {
+      background: #7dffae;
+      box-shadow: 0 0 14px rgba(125, 255, 174, 0.65);
+    }
+
+    .hud-strip {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+      gap: 12px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .hud-chip,
+    .info-card {
+      border-radius: 18px;
+      padding: 14px 16px;
+    }
+
+    .hud-chip span,
+    .info-card span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      margin-bottom: 8px;
+    }
+
+    .hud-chip strong,
+    .info-card strong {
+      display: block;
+      font-size: 1.15rem;
+      letter-spacing: 0.03em;
+      color: var(--text);
+      font-family: Consolas, "Courier New", monospace;
+    }
+
+    .radar-shell {
+      margin-top: 22px;
+      padding: clamp(4px, 0.8vw, 8px);
+      border-radius: 22px;
+      background:
+        radial-gradient(circle at 50% 50%, rgba(255, 122, 24, 0.08), transparent 40%),
+        linear-gradient(180deg, rgba(9, 13, 21, 0.9), rgba(7, 10, 17, 0.92));
+      border: 1px solid rgba(255, 160, 95, 0.16);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.05),
+        0 24px 45px rgba(0, 0, 0, 0.34);
+      position: relative;
+      overflow: hidden;
+    }
+
+    .radar-shell::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at center, rgba(255, 122, 24, 0.07), transparent 43%),
+        radial-gradient(circle at 20% 10%, rgba(132, 216, 255, 0.07), transparent 18%);
+      pointer-events: none;
+    }
+
+    canvas {
+      position: relative;
+      z-index: 1;
+      display: block;
+      width: min(100%, 760px);
+      height: auto;
+      margin: 0 auto;
+      aspect-ratio: 1 / 1;
+      background: transparent;
+    }
+
+    .bottom-grid {
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    @media (max-width: 720px) {
+      body {
+        padding: 10px;
+      }
+
+      main {
+        border-radius: 18px;
+        padding: 10px;
+      }
+
+      .actions {
+        width: 100%;
+        justify-content: stretch;
+      }
+
+      button {
+        flex: 1 1 100%;
+      }
+
+      .status-stack {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="header">
+      <div>
+        <span class="eyebrow">IoT Holographic Sweep</span>
+        <h1>Radar Control Surface</h1>
+        <p class="subtitle">
+          Live ultrasonic tracking with a glowing range ring, floating hologram targets,
+          coordinate labels and responsive radar visuals tuned for both phones and larger screens.
+        </p>
+      </div>
+
+      <div class="actions">
+        <button onclick="stopAlarm()">Stop Alarm</button>
+        <div class="status-stack">
+          <div class="status-pill">
+            <span class="dot" id="connectionDot"></span>
+            <span id="connectionText">Connecting</span>
+          </div>
+          <div class="status-pill" id="alarmBadge">Alarm Standby</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-strip">
+      <div class="hud-chip">
+        <span>Targets</span>
+        <strong id="targetCount">0</strong>
+      </div>
+      <div class="hud-chip">
+        <span>Live Range</span>
+        <strong id="liveRange">--</strong>
+      </div>
+      <div class="hud-chip">
+        <span>Sweep Angle</span>
+        <strong id="liveAngle">0°</strong>
+      </div>
+      <div class="hud-chip">
+        <span>Tracking Mode</span>
+        <strong id="trackingMode">Scanning</strong>
+      </div>
+    </div>
+
+    <div class="radar-shell">
+      <canvas id="radar"></canvas>
+    </div>
+
+    <div class="bottom-grid">
+      <div class="info-card">
+        <span>Primary Target</span>
+        <strong id="primaryTarget">No target lock</strong>
+      </div>
+      <div class="info-card">
+        <span>Coordinates</span>
+        <strong id="coordReadout">X: -- | Y: -- | Z: --</strong>
+      </div>
+      <div class="info-card">
+        <span>Range Ring</span>
+        <strong id="rangeReadout">Idle</strong>
+      </div>
+      <div class="info-card">
+        <span>Coverage</span>
+        <strong id="coverageReadout">0 - 200 cm</strong>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("radar");
+    const ctx = canvas.getContext("2d");
+
+    const connectionDot = document.getElementById("connectionDot");
+    const connectionText = document.getElementById("connectionText");
+    const alarmBadge = document.getElementById("alarmBadge");
+    const targetCountEl = document.getElementById("targetCount");
+    const liveRangeEl = document.getElementById("liveRange");
+    const liveAngleEl = document.getElementById("liveAngle");
+    const trackingModeEl = document.getElementById("trackingMode");
+    const primaryTargetEl = document.getElementById("primaryTarget");
+    const coordReadoutEl = document.getElementById("coordReadout");
+    const rangeReadoutEl = document.getElementById("rangeReadout");
+    const coverageReadoutEl = document.getElementById("coverageReadout");
+
+    const state = {
+      sweepAngle: 0,
+      displaySweepAngle: 0,
+      liveDistance: 0,
+      displayRange: 0,
+      maxDistance: 200,
+      alarm: false,
+      targets: []
+    };
+    const DEG = "\u00B0";
+
+    let radarSize = 420;
+    let mqttClient = null; // Replaced WebSocket with MQTT
+    let audioCtx = null;
+    let sirenOsc = null;
+    let sirenGain = null;
+    let alarmPlaying = false;
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    function lerp(start, end, amt) {
+      return start + (end - start) * amt;
+    }
+
+    function normalizeAngle(angle) {
+      return ((angle % 360) + 360) % 360;
+    }
+
+    function angleLerp(current, target, amt) {
+      const delta = ((((target - current) % 360) + 540) % 360) - 180;
+      return current + delta * amt;
+    }
+
+    function angleDistance(a, b) {
+      return Math.abs(((((a - b) % 360) + 540) % 360) - 180);
+    }
+
+    function degToRad(deg) {
+      return deg * Math.PI / 180;
+    }
+
+    function signedValue(value) {
+      const rounded = Math.round(value);
+      return `${rounded >= 0 ? "+" : ""}${rounded}`;
+    }
+
+    function ensureAudio() {
+      if (!window.AudioContext && !window.webkitAudioContext) return;
+      if (!audioCtx) {
+        const AudioCtor = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioCtor();
+      }
+
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+
+      if (!sirenOsc) {
+        sirenOsc = audioCtx.createOscillator();
+        sirenGain = audioCtx.createGain();
+        sirenOsc.type = "sawtooth";
+        sirenGain.gain.value = 0;
+        sirenOsc.connect(sirenGain);
+        sirenGain.connect(audioCtx.destination);
+        sirenOsc.start();
+      }
+    }
+
+    function animateSiren() {
+      if (!alarmPlaying || !audioCtx || !sirenOsc) return;
+      const freq = 760 + Math.sin(performance.now() / 180) * 180;
+      sirenOsc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.04);
+      requestAnimationFrame(animateSiren);
+    }
+
+    function playSound() {
+      if (alarmPlaying) return;
+      ensureAudio();
+      if (!audioCtx || !sirenGain) return;
+
+      alarmPlaying = true;
+      sirenGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      sirenGain.gain.setTargetAtTime(0.035, audioCtx.currentTime, 0.05);
+      animateSiren();
+    }
+
+    function stopSound() {
+      alarmPlaying = false;
+
+      if (!audioCtx || !sirenGain) return;
+      sirenGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      sirenGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.06);
+    }
+
+    function stopAlarm() {
+      if (mqttClient && mqttClient.isConnected()) {
+        const message = new Paho.MQTT.Message("STOP");
+        message.destinationName = "radar/control"; 
+        mqttClient.send(message);
+      }
+
+      state.alarm = false;
+      updateHud();
+      stopSound();
+    }
+
+    function setConnection(connected, label) {
+      connectionText.textContent = label;
+      connectionDot.classList.toggle("online", connected);
+    }
+
+    // --- NEW MQTT CONNECTION LOGIC ---
+    function connectSocket() {
+      const clientId = "radar_web_" + Math.random().toString(16).substring(2, 10);
+      
+      // Configuration for HiveMQ Public Broker over Secure WebSockets
+      // If you use your own HiveMQ Cloud cluster, change the host and add userName/password below
+      const host = "broker.hivemq.com"; 
+      const port = 8884; 
+      
+      mqttClient = new Paho.MQTT.Client(host, port, "/mqtt", clientId);
+
+      mqttClient.onConnectionLost = (responseObject) => {
+        setConnection(false, "Reconnecting...");
+        setTimeout(connectSocket, 2000);
+      };
+
+      mqttClient.onMessageArrived = (message) => {
+        if (message.destinationName === "radar/data") {
+          try {
+            const payload = JSON.parse(message.payloadString);
+            state.sweepAngle = normalizeAngle(Number(payload.sweep) || 0);
+            state.liveDistance = clamp(Number(payload.liveDistance || payload.dist) || 0, 0, Number(payload.maxDistance) || 200);
+            state.maxDistance = Number(payload.maxDistance) || 200;
+            state.alarm = Boolean(payload.alarm || payload.alrm);
+            
+            state.targets = Array.isArray(payload.targets)
+              ? payload.targets.map((target) => ({
+                  angle: normalizeAngle(Number(target.angle) || 0),
+                  distance: clamp(Number(target.distance) || 0, 0, state.maxDistance)
+                }))
+              : [];
+            
+            updateHud();
+
+            if (state.alarm) playSound();
+            else stopSound();
+          } catch (error) {
+            console.log("Radar payload parse error", error);
+          }
+        }
+      };
+
+      const options = {
+        useSSL: true, // Required for Vercel HTTPS
+        timeout: 3,
+        onSuccess: () => {
+          setConnection(true, "Live Link");
+          mqttClient.subscribe("radar/data");
+        },
+        onFailure: (err) => {
+          setConnection(false, "Failed to connect");
+          setTimeout(connectSocket, 2000);
+        }
+        // userName: "YOUR_HIVEMQ_USERNAME", // Uncomment and fill if using private cloud
+        // password: "YOUR_HIVEMQ_PASSWORD"  // Uncomment and fill if using private cloud
+      };
+
+      mqttClient.connect(options);
+    }
+
+    function resizeCanvas() {
+      const shell = document.querySelector(".radar-shell");
+      const available = shell ? shell.clientWidth - 8 : window.innerWidth - 24;
+      radarSize = clamp(available, 260, 760);
+      const dpr = window.devicePixelRatio || 1;
+      canvas.style.width = `${radarSize}px`;
+      canvas.style.height = `${radarSize}px`;
+      canvas.width = Math.floor(radarSize * dpr);
+      canvas.height = Math.floor(radarSize * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function getPrimaryTarget() {
+      if (!state.targets.length) return null;
+      return [...state.targets].sort((a, b) => a.distance - b.distance)[0];
+    }
+
+    function polarToWorld(distance, angleDeg) {
+      const angle = degToRad(angleDeg);
+      return {
+        x: distance * Math.cos(angle),
+        y: distance * Math.sin(angle)
+      };
+    }
+
+    function getTargetElevation(target, index, now = performance.now()) {
+      const proximity = 1 - target.distance / state.maxDistance;
+      const pulse = (Math.sin(now / 240 + index * 0.9 + target.angle * 0.05) + 1) * 0.5;
+      return 8 + proximity * 18 + pulse * 10;
+    }
+
+    function getProjection(radius) {
+      return {
+        radius,
+        tilt: 0.54,
+        planeScale: radius / state.maxDistance,
+        zScale: (radius / state.maxDistance) * 1.45
+      };
+    }
+
+    function projectWorldPoint(point, cx, cy, projection) {
+      return {
+        x: cx + point.x * projection.planeScale,
+        y: cy - point.y * projection.planeScale * projection.tilt - (point.z || 0) * projection.zScale
+      };
+    }
+
+    function withPlaneTransform(cx, cy, projection, callback) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(1, projection.tilt);
+      callback();
+      ctx.restore();
+    }
+
+    function updateHud() {
+      const targetCount = state.targets.length;
+      const primary = getPrimaryTarget();
+
+      targetCountEl.textContent = String(targetCount);
+      liveRangeEl.textContent = state.liveDistance > 0 ? `${state.liveDistance.toFixed(1)} cm` : "--";
+      liveAngleEl.textContent = `${Math.round(normalizeAngle(state.sweepAngle))}${DEG}`;
+      trackingModeEl.textContent = targetCount ? "Tracking" : "Scanning";
+      coverageReadoutEl.textContent = `0 - ${Math.round(state.maxDistance)} cm`;
+      if (state.alarm) {
+        alarmBadge.textContent = "Alarm Active";
+        alarmBadge.classList.add("alarm");
+      } else {
+        alarmBadge.textContent = "Alarm Standby";
+        alarmBadge.classList.remove("alarm");
+      }
+
+      if (primary) {
+        const world = polarToWorld(primary.distance, primary.angle);
+        const z = getTargetElevation(primary, 0);
+
+        primaryTargetEl.textContent = `${primary.distance.toFixed(1)} cm @ ${Math.round(primary.angle)}${DEG}`;
+        coordReadoutEl.textContent = `X: ${signedValue(world.x)} | Y: ${signedValue(world.y)} | Z: ${signedValue(z)}`;
+      } else {
+        primaryTargetEl.textContent = "No target lock";
+        coordReadoutEl.textContent = "X: -- | Y: -- | Z: --";
+      }
+
+      if (state.liveDistance > 0) {
+        rangeReadoutEl.textContent = `${state.liveDistance.toFixed(1)} cm + echo field`;
+      } else {
+        rangeReadoutEl.textContent = "Idle echo field";
+      }
+    }
+
+    function drawGlowDisc(cx, cy, projection) {
+      withPlaneTransform(cx, cy, projection, () => {
+        const gradient = ctx.createRadialGradient(0, 0, projection.radius * 0.04, 0, 0, projection.radius * 1.38);
+        gradient.addColorStop(0, "rgba(255, 148, 80, 0.22)");
+        gradient.addColorStop(0.22, "rgba(255, 108, 52, 0.12)");
+        gradient.addColorStop(0.56, "rgba(20, 36, 56, 0.2)");
+        gradient.addColorStop(1, "rgba(1, 4, 9, 0)");
+
+        ctx.fillStyle = gradient;
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 1.38, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function drawBackgroundContours(now, cx, cy, projection) {
+      ctx.save();
+      for (let layer = 0; layer < 7; layer++) {
+        const baseY = radarSize * 0.15 + layer * radarSize * 0.055;
+        const alpha = 0.035 + layer * 0.008;
+
+        ctx.beginPath();
+        for (let x = -18; x <= radarSize + 18; x += 8) {
+          const t = x / radarSize;
+          const y = baseY
+            + Math.sin(t * 8.6 + now * 0.00082 + layer * 0.64) * (5 + layer * 1.1)
+            + Math.cos(t * 3.1 - now * 0.00034 + layer * 0.42) * (4 + layer * 0.65);
+          if (x === -18) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = layer % 2 === 0
+          ? `rgba(118, 170, 214, ${alpha})`
+          : `rgba(255, 123, 58, ${alpha * 0.55})`;
+        ctx.stroke();
+      }
+
+      const floorBaseY = cy + projection.radius * 0.9;
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          floorBaseY + i * 14,
+          projection.radius * (1.28 + i * 0.14),
+          projection.radius * (0.18 + i * 0.03),
+          0,
+          degToRad(186),
+          degToRad(354)
+        );
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = i % 2 === 0
+          ? `rgba(132, 216, 255, ${0.08 - i * 0.008})`
+          : `rgba(255, 126, 60, ${0.05 - i * 0.005})`;
+        ctx.stroke();
+      }
+
+      for (let i = 0; i < 10; i++) {
+        const spread = -projection.radius * 1.05 + i * (projection.radius * 0.23);
+        const startX = cx + spread;
+        const startY = cy + projection.radius * 0.32;
+        const endX = cx + spread * 1.38;
+        const endY = cy + projection.radius * 1.18;
+
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(102, 154, 198, 0.06)";
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    function drawPeripheralHalo(cx, cy, projection, now) {
+      const spin = now / 48;
+      withPlaneTransform(cx, cy, projection, () => {
+        const ringConfigs = [
+          {
+            radius: projection.radius * 1.18,
+            width: Math.max(4, radarSize * 0.012),
+            color: "rgba(255, 117, 35, 0.18)"
+          },
+          {
+             radius: projection.radius * 1.29,
+            width: Math.max(2, radarSize * 0.006),
+            color: "rgba(255, 148, 80, 0.12)"
+          },
+          {
+            radius: projection.radius * 1.42,
+            width: Math.max(1.6, radarSize * 0.004),
+            color: "rgba(132, 216, 255, 0.09)"
+          }
+        ];
+
+        ringConfigs.forEach((ring) => {
+          ctx.beginPath();
+          ctx.arc(0, 0, ring.radius, 0, Math.PI * 2);
+          ctx.lineWidth = ring.width;
+          ctx.strokeStyle = ring.color;
+          ctx.stroke();
+        });
+
+        const accents = [
+          { radius: projection.radius * 1.18, length: 56, width: Math.max(4, radarSize * 0.011), speed: 0.018, color: "rgba(255, 120, 36, 0.42)" },
+          { radius: projection.radius * 1.29, length: 34, width: Math.max(1.8, radarSize * 0.0045), speed: -0.022, color: "rgba(255, 156, 92, 0.22)" },
+          { radius: projection.radius * 1.42, length: 44, width: Math.max(1.2, radarSize * 0.003), speed: 0.012, color: "rgba(132, 216, 255, 0.12)" }
+        ];
+        accents.forEach((accent, index) => {
+          for (let segment = 0; segment < 4; segment++) {
+            const start = degToRad((segment * 90 + spin * accent.speed + index * 14) % 360);
+            const end = start + degToRad(accent.length);
+            ctx.beginPath();
+            ctx.arc(0, 0, accent.radius, start, end);
+            ctx.lineWidth = accent.width;
+            ctx.strokeStyle = accent.color;
+            ctx.stroke();
+          }
+        });
+        ctx.setLineDash([9, 11]);
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 1.52, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.2, radarSize * 0.003);
+        ctx.strokeStyle = "rgba(255, 109, 54, 0.1)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+      });
+
+      for (let ring = 0; ring < 2; ring++) {
+        const dotCount = ring === 0 ? 44 : 58;
+
+        for (let i = 0; i < dotCount; i++) {
+          const orbit = projection.radius * (1.185 + ring * 0.11 + (Math.sin(i * 0.7 + spin * 0.03) + 1) * 0.005);
+          const angle = (i / dotCount) * Math.PI * 2 + spin * (ring === 0 ? 0.014 : -0.01) + ring * 0.36;
+          const x = cx + orbit * Math.cos(angle);
+          const y = cy - orbit * Math.sin(angle) * projection.tilt;
+          const blink = 0.45 + (Math.sin(spin * 0.045 + i * 0.82 + ring) + 1) * 0.25;
+          const size = ring === 0 ? 1.6 : 1.15;
+          ctx.fillStyle = ring === 0
+            ? `rgba(255, 146, 84, ${0.34 + blink * 0.36})`
+            : `rgba(147, 220, 255, ${0.18 + blink * 0.18})`;
+          ctx.beginPath();
+          ctx.arc(x, y, size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    function drawGrid(cx, cy, projection) {
+      withPlaneTransform(cx, cy, projection, () => {
+        const fill = ctx.createRadialGradient(0, -projection.radius * 0.16, projection.radius * 0.06, 0, 0, projection.radius * 1.05);
+        fill.addColorStop(0, "rgba(13, 22, 34, 0.94)");
+        fill.addColorStop(0.55, "rgba(7, 13, 22, 0.96)");
+        fill.addColorStop(1, "rgba(4, 8, 14, 0.98)");
+
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 1.02, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 1.02, 0, Math.PI * 2);
+        ctx.clip();
+
+        for (let i = 1; i <= 5; i++) {
+          ctx.beginPath();
+          ctx.arc(0, 0, projection.radius * (i / 5), 0, Math.PI * 2);
+          ctx.lineWidth = i === 5 ? 1.6 : 1;
+          ctx.strokeStyle = i === 5 ? "rgba(255, 119, 41, 0.2)" : "rgba(132, 216, 255, 0.14)";
+          ctx.stroke();
+        }
+
+        for (let angle = 0; angle < 360; angle += 15) {
+          const rad = degToRad(angle);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(projection.radius * Math.cos(rad), -projection.radius * Math.sin(rad));
+          ctx.lineWidth = angle % 45 === 0 ? 1.2 : 1;
+          ctx.strokeStyle = angle % 45 === 0 ? "rgba(132, 216, 255, 0.16)" : "rgba(132, 216, 255, 0.08)";
+          ctx.stroke();
+        }
+
+        ctx.setLineDash([10, 12]);
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 0.72, degToRad(198), degToRad(330));
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(255, 134, 65, 0.26)";
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 1.02, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(2.8, radarSize * 0.007);
+        ctx.strokeStyle = "rgba(255, 117, 35, 0.52)";
+        ctx.shadowColor = "rgba(255, 117, 35, 0.38)";
+        ctx.shadowBlur = 20;
+        ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 0.84, 0, Math.PI * 2);
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "rgba(132, 216, 255, 0.2)";
+        ctx.stroke();
+      });
+    }
+
+    function drawOuterTicks(cx, cy, projection) {
+      for (let angle = 0; angle < 360; angle += 5) {
+        const rad = degToRad(angle);
+        const isMajor = angle % 30 === 0;
+        const inner = projection.radius * (isMajor ? 1.06 : 1.1);
+        const outer = projection.radius * (isMajor ? 1.17 : 1.13);
+
+        ctx.beginPath();
+        ctx.moveTo(cx + inner * Math.cos(rad), cy - inner * Math.sin(rad) * projection.tilt);
+        ctx.lineTo(cx + outer * Math.cos(rad), cy - outer * Math.sin(rad) * projection.tilt);
+        ctx.lineWidth = isMajor ? 2.1 : 1;
+        ctx.strokeStyle = isMajor ? "rgba(255, 124, 38, 0.78)" : "rgba(132, 216, 255, 0.26)";
+        ctx.stroke();
+      }
+    }
+
+    function drawAxisLabels(cx, cy, projection) {
+      ctx.fillStyle = "rgba(233, 242, 255, 0.76)";
+      ctx.font = `600 ${Math.max(11, radarSize * 0.022)}px Consolas, monospace`;
+      ctx.textAlign = "center";
+      const xPlus = projectWorldPoint({ x: state.maxDistance * 1.18, y: 0, z: 0 }, cx, cy, projection);
+      const xMinus = projectWorldPoint({ x: -state.maxDistance * 1.18, y: 0, z: 0 }, cx, cy, projection);
+      const yPlus = projectWorldPoint({ x: 0, y: state.maxDistance * 1.08, z: 0 }, cx, cy, projection);
+      const yMinus = projectWorldPoint({ x: 0, y: -state.maxDistance * 1.08, z: 0 }, cx, cy, projection);
+      ctx.fillText("+X", xPlus.x + 24, xPlus.y + 4);
+      ctx.fillText("-X", xMinus.x - 24, xMinus.y + 4);
+      ctx.fillText("+Y", yPlus.x, yPlus.y - 18);
+      ctx.fillText("-Y", yMinus.x, yMinus.y + 30);
+      ctx.fillStyle = "rgba(141, 162, 186, 0.9)";
+      ctx.font = `500 ${Math.max(10, radarSize * 0.018)}px Consolas, monospace`;
+      for (let i = 1; i <= 4; i++) {
+        const distance = Math.round((state.maxDistance / 4) * i);
+        const labelPoint = projectWorldPoint({ x: 16, y: distance, z: 0 }, cx, cy, projection);
+        ctx.fillText(`${distance}cm`, labelPoint.x + 10, labelPoint.y - 4);
+      }
+
+      for (let angle = 0; angle < 360; angle += 30) {
+        const rad = degToRad(angle);
+        const ring = projection.radius * 1.22;
+        const x = cx + ring * Math.cos(rad);
+        const y = cy - ring * Math.sin(rad) * projection.tilt;
+        ctx.fillText(`${angle}${DEG}`, x, y);
+      }
+    }
+
+    function drawSweep(cx, cy, projection, now) {
+      withPlaneTransform(cx, cy, projection, () => {
+        const headAngle = degToRad(state.displaySweepAngle);
+        const sweepStart = headAngle - degToRad(42);
+        const sweepEnd = headAngle + degToRad(6);
+        const sweepGradient = ctx.createRadialGradient(0, 0, projection.radius * 0.05, 0, 0, projection.radius * 1.02);
+        sweepGradient.addColorStop(0, "rgba(255, 194, 145, 0.2)");
+        sweepGradient.addColorStop(0.4, "rgba(255, 134, 62, 0.11)");
+        sweepGradient.addColorStop(1, "rgba(255, 122, 24, 0)");
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, projection.radius * 1.02, sweepStart, sweepEnd);
+        ctx.closePath();
+        ctx.fillStyle = sweepGradient;
+        ctx.fill();
+
+        for (let i = 0; i < 28; i++) {
+          const trailAngle = state.displaySweepAngle - i * 1.8;
+          const alpha = 0.26 - i * 0.008;
+          if (alpha <= 0) continue;
+          const rad = degToRad(trailAngle);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(projection.radius * Math.cos(rad), -projection.radius * Math.sin(rad));
+          ctx.lineWidth = i === 0 ? 2.7 : 1.2;
+          ctx.strokeStyle = `rgba(255, 122, 24, ${alpha})`;
+          ctx.stroke();
+        }
+
+        const pulse = 0.52 + Math.sin(now / 180) * 0.12;
+        const liveRing = projection.radius * (state.displayRange / state.maxDistance);
+
+        if (state.displayRange > 1) {
+          ctx.beginPath();
+          ctx.arc(0, 0, liveRing, 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(2.4, radarSize * 0.0052);
+          ctx.strokeStyle = "rgba(255, 74, 55, 0.96)";
+          ctx.shadowColor = "rgba(255, 74, 55, 0.58)";
+          ctx.shadowBlur = 20;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+          for (let i = 1; i <= 4; i++) {
+            const echoRadius = liveRing + projection.radius * (0.06 * i);
+            if (echoRadius > projection.radius * 1.32) break;
+
+            ctx.beginPath();
+            ctx.arc(0, 0, echoRadius, degToRad(state.displaySweepAngle - 42), degToRad(state.displaySweepAngle + 42));
+            ctx.lineWidth = Math.max(1.1, radarSize * 0.0028);
+            ctx.strokeStyle = `rgba(255, 90, 60, ${0.22 - i * 0.04})`;
+            ctx.stroke();
+          }
+
+          ctx.setLineDash([10, 12]);
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.min(projection.radius * 1.44, liveRing + projection.radius * 0.32), degToRad(state.displaySweepAngle - 22), degToRad(state.displaySweepAngle + 26));
+          ctx.lineWidth = 1.1;
+          ctx.strokeStyle = "rgba(255, 160, 92, 0.18)";
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          const pingX = liveRing * Math.cos(degToRad(state.displaySweepAngle));
+          const pingY = -liveRing * Math.sin(degToRad(state.displaySweepAngle));
+          const pingGlow = ctx.createRadialGradient(pingX, pingY, 0, pingX, pingY, 16);
+          pingGlow.addColorStop(0, "rgba(255, 239, 211, 0.98)");
+          pingGlow.addColorStop(0.36, "rgba(255, 91, 58, 0.94)");
+          pingGlow.addColorStop(1, "rgba(255, 91, 58, 0)");
+          ctx.fillStyle = pingGlow;
+          ctx.beginPath();
+          ctx.arc(pingX, pingY, 16 * pulse, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const centerGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, projection.radius * 0.16);
+        centerGlow.addColorStop(0, "rgba(255, 255, 255, 0.95)");
+        centerGlow.addColorStop(0.34, "rgba(255, 149, 76, 0.92)");
+        centerGlow.addColorStop(1, "rgba(255, 149, 76, 0)");
+        ctx.fillStyle = centerGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, projection.radius * 0.16, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function roundedRectPath(x, y, width, height, radius) {
+      const r = Math.min(radius, width / 2, height / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + width - r, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+      ctx.lineTo(x + width, y + height - r);
+      ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+      ctx.lineTo(x + r, y + height);
+      ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function drawLabelPlate(x, y, lines) {
+      const paddingX = 10;
+      const paddingY = 8;
+      const lineHeight = Math.max(13, radarSize * 0.024);
+
+      ctx.font = `600 ${Math.max(10, radarSize * 0.019)}px Consolas, monospace`;
+      ctx.textAlign = "left";
+
+      let width = 0;
+      for (const line of lines) {
+        width = Math.max(width, ctx.measureText(line).width);
+      }
+
+      const boxWidth = width + paddingX * 2;
+      const boxHeight = lines.length * lineHeight + paddingY * 2;
+      const boxX = clamp(x, 10, radarSize - boxWidth - 10);
+      const boxY = clamp(y, 10, radarSize - boxHeight - 10);
+
+      ctx.fillStyle = "rgba(8, 15, 24, 0.82)";
+      ctx.strokeStyle = "rgba(255, 125, 56, 0.42)";
+      ctx.lineWidth = 1;
+      roundedRectPath(boxX, boxY, boxWidth, boxHeight, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "rgba(241, 247, 255, 0.95)";
+      lines.forEach((line, index) => {
+        ctx.fillText(line, boxX + paddingX, boxY + paddingY + (index + 0.86) * lineHeight);
+      });
+    }
+
+    function drawTargets(cx, cy, projection, now) {
+      const primary = getPrimaryTarget();
+      const orderedTargets = [...state.targets]
+        .map((target, index) => {
+          const world = polarToWorld(target.distance, target.angle);
+          const sweepHit = clamp(1 - angleDistance(target.angle, state.displaySweepAngle) / 24, 0, 1);
+          const sweepTrail = clamp(1 - angleDistance(target.angle, state.displaySweepAngle) / 80, 0, 1) * 0.26;
+          const intensity = clamp(sweepHit * sweepHit + sweepTrail, 0.08, 1);
+          const z = getTargetElevation(target, index, now) * (0.72 + intensity * 0.38);
+          const base = projectWorldPoint({ x: world.x, y: world.y, z: 0 }, cx, cy, projection);
+          const top = projectWorldPoint({ x: world.x, y: world.y, z }, cx, cy, projection);
+          const isPrimary = primary &&
+            primary.angle === target.angle &&
+            Math.abs(primary.distance - target.distance) < 0.15;
+          return { target, index, world, z, base, top, intensity, isPrimary };
+        })
+        .sort((a, b) => a.base.y - b.base.y);
+      orderedTargets.forEach(({ target, index, world, z, base, top, intensity, isPrimary }) => {
+        const haloRadius = 10 + intensity * 8 + Math.sin(now / 180 + index) * 1.8;
+        const floorWidth = 10 + intensity * 10;
+
+        ctx.fillStyle = `rgba(255, 72, 56, ${0.06 + intensity * 0.16})`;
+        ctx.beginPath();
+        ctx.ellipse(base.x, base.y, floorWidth, floorWidth * 0.38, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const glow = ctx.createRadialGradient(top.x, top.y, 0, top.x, top.y, 10 + intensity * 14);
+        glow.addColorStop(0, "rgba(255, 245, 238, 1)");
+        glow.addColorStop(0.24, "rgba(255, 96, 84, 0.95)");
+        glow.addColorStop(0.58, `rgba(255, 57, 48, ${0.58 + intensity * 0.22})`);
+        glow.addColorStop(1, "rgba(255, 57, 48, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, 10 + intensity * 14, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.ellipse(top.x, top.y, haloRadius, haloRadius * 0.35, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 132, 110, ${0.18 + intensity * 0.42})`;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(255, 252, 248, 0.98)";
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, 2.4 + intensity * 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        if (intensity > 0.62 || (isPrimary && intensity > 0.28)) {
+          drawLabelPlate(top.x + 16, top.y - 28, [
+            `${target.distance.toFixed(1)}cm  ${Math.round(target.angle)}${DEG}`,
+            `X:${signedValue(world.x)}  Y:${signedValue(world.y)}  Z:${signedValue(z)}`
+          ]);
+        }
+      });
+    }
+
+    function drawRadar() {
+      const now = performance.now();
+      state.displaySweepAngle = normalizeAngle(angleLerp(state.displaySweepAngle, state.sweepAngle, 0.22));
+      state.displayRange = lerp(state.displayRange, state.liveDistance, state.liveDistance > 0 ? 0.16 : 0.06);
+
+      ctx.clearRect(0, 0, radarSize, radarSize);
+      const cx = radarSize / 2;
+      const cy = radarSize * 0.65;
+      const projection = getProjection(radarSize * 0.43);
+      drawBackgroundContours(now, cx, cy, projection);
+      drawGlowDisc(cx, cy, projection);
+      drawPeripheralHalo(cx, cy, projection, now);
+      drawGrid(cx, cy, projection);
+      drawOuterTicks(cx, cy, projection);
+      drawSweep(cx, cy, projection, now);
+      drawTargets(cx, cy, projection, now);
+      drawAxisLabels(cx, cy, projection);
+
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, projection.radius * 0.13, projection.radius * 0.13 * projection.tilt, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(132, 216, 255, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      requestAnimationFrame(drawRadar);
+    }
+
+    document.addEventListener("pointerdown", ensureAudio);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) stopSound();
+    });
+    window.addEventListener("resize", resizeCanvas);
+
+    resizeCanvas();
+    updateHud();
+    connectSocket();
+    requestAnimationFrame(drawRadar);
+  </script>
+</body>
+</html>
