@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="google-site-verification" content="DUNxPTEVPiBoeOJvWnn__yKbyrdXYcbTh9931x5iyh0" />
   <title>Radar Control Surface</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.1.0/paho-mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     :root {
       --bg: #05080d;
@@ -393,15 +393,16 @@
     const rangeReadoutEl = document.getElementById("rangeReadout");
     const coverageReadoutEl = document.getElementById("coverageReadout");
 
-    const state = {
-      sweepAngle: 0,
-      displaySweepAngle: 0,
-      liveDistance: 0,
-      displayRange: 0,
-      maxDistance: 200,
-      alarm: false,
-      targets: []
-    };
+const state = {
+  sweepAngle: 0,
+  displaySweepAngle: 0,
+  liveDistance: 0,
+  displayRange: 0,
+  maxDistance: 200,
+  alarm: false,
+  targets: [],
+  lastMessage: 0
+};
     const DEG = "\u00B0";
 
     let radarSize = 420;
@@ -489,11 +490,9 @@
       sirenGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.06);
     }
 
-    function stopAlarm() {
-      if (mqttClient && mqttClient.isConnected()) {
-        const message = new Paho.MQTT.Message("STOP");
-        message.destinationName = "radar/control"; 
-        mqttClient.send(message);
+function stopAlarm() {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish('radar/control', 'STOP');
       }
 
       state.alarm = false;
@@ -507,63 +506,59 @@
     }
 
     // --- NEW MQTT CONNECTION LOGIC ---
-    function connectSocket() {
-      const clientId = "radar_web_" + Math.random().toString(16).substring(2, 10);
-      
-      // Configuration for HiveMQ Public Broker over Secure WebSockets
-      // If you use your own HiveMQ Cloud cluster, change the host and add userName/password below
-      const host = "broker.hivemq.com"; 
-      const port = 8884; 
-      
-      mqttClient = new Paho.MQTT.Client(host, port, "/mqtt", clientId);
+function connectSocket() {
+      setConnection(false, "Connecting...");
 
-      mqttClient.onConnectionLost = (responseObject) => {
-        setConnection(false, "Reconnecting...");
-        setTimeout(connectSocket, 2000);
-      };
+      // 1. Connect using your new HiveMQ credentials
+      mqttClient = mqtt.connect('wss://ff09c766e4d3415f84deb7f0f0547cb5.s1.eu.hivemq.cloud:8884/mqtt', {
+        username: 'radaradmin',
+        password: 'Radar123'
+      });
 
-      mqttClient.onMessageArrived = (message) => {
-        if (message.destinationName === "radar/data") {
-          try {
-            const payload = JSON.parse(message.payloadString);
-            state.sweepAngle = normalizeAngle(Number(payload.sweep) || 0);
-            state.liveDistance = clamp(Number(payload.liveDistance || payload.dist) || 0, 0, Number(payload.maxDistance) || 200);
-            state.maxDistance = Number(payload.maxDistance) || 200;
-            state.alarm = Boolean(payload.alarm || payload.alrm);
-            
-            state.targets = Array.isArray(payload.targets)
-              ? payload.targets.map((target) => ({
-                  angle: normalizeAngle(Number(target.angle) || 0),
-                  distance: clamp(Number(target.distance) || 0, 0, state.maxDistance)
-                }))
-              : [];
-            
-            updateHud();
+      // 2. Subscribe when successfully connected
+      mqttClient.on('connect', () => {
+        setConnection(true, "Live Link");
+        mqttClient.subscribe('radar/live'); // Make sure your Arduino also publishes to 'radar/live'
+      });
 
-            if (state.alarm) playSound();
-            else stopSound();
-          } catch (error) {
-            console.log("Radar payload parse error", error);
-          }
+      // 3. Receive and parse data
+      mqttClient.on('message', (topic, message) => {
+        try {
+          const payload = JSON.parse(message.toString());
+
+          // Update state with your payload variables
+          state.sweepAngle = normalizeAngle(Number(payload.sweep) || 0);
+          state.liveDistance = clamp(Number(payload.liveDistance || payload.dist) || 0, 0, Number(payload.maxDistance) || 200);
+          state.maxDistance = Number(payload.maxDistance) || 200;
+          state.alarm = Boolean(payload.alarm || payload.alrm);
+          state.lastMessage = Date.now();
+         if (
+             payload.liveDistance > 2 &&
+             payload.liveDistance < state.maxDistance
+            ) {
+
+         state.targets.push({
+             angle: normalizeAngle(Number(payload.sweep)),
+             distance: Number(payload.liveDistance),
+             timestamp: Date.now()
+            });
+}
+
+         const now = Date.now();
+
+        state.targets = state.targets.filter(
+           t => now - t.timestamp < 3000
+);
+          
+          // Trigger the visual and audio updates
+          updateHud();
+          if (state.alarm) playSound();
+          else stopSound();
+
+        } catch (error) {
+          console.log("Radar payload parse error", error);
         }
-      };
-
-      const options = {
-        useSSL: true, // Required for Vercel HTTPS
-        timeout: 3,
-        onSuccess: () => {
-          setConnection(true, "Live Link");
-          mqttClient.subscribe("radar/data");
-        },
-        onFailure: (err) => {
-          setConnection(false, "Failed to connect");
-          setTimeout(connectSocket, 2000);
-        }
-        // userName: "YOUR_HIVEMQ_USERNAME", // Uncomment and fill if using private cloud
-        // password: "YOUR_HIVEMQ_PASSWORD"  // Uncomment and fill if using private cloud
-      };
-
-      mqttClient.connect(options);
+      });
     }
 
     function resizeCanvas() {
@@ -1127,11 +1122,19 @@
       if (document.hidden) stopSound();
     });
     window.addEventListener("resize", resizeCanvas);
-
+    
     resizeCanvas();
     updateHud();
     connectSocket();
     requestAnimationFrame(drawRadar);
+    
+    setInterval(() => {
+    if(Date.now() - state.lastMessage > 5000){
+        setConnection(false, "Offline");
+    }else{
+        setConnection(true, "Live Link");
+    }
+},1000);
   </script>
 </body>
 </html>
