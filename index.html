@@ -505,61 +505,63 @@ function stopAlarm() {
       connectionDot.classList.toggle("online", connected);
     }
 
-    // --- NEW MQTT CONNECTION LOGIC ---
+// --- NEW MQTT CONNECTION LOGIC ---
 function connectSocket() {
-      setConnection(false, "Connecting...");
+  setConnection(false, "Connecting...");
 
-      // 1. Connect using your new HiveMQ credentials
-      mqttClient = mqtt.connect('wss://ff09c766e4d3415f84deb7f0f0547cb5.s1.eu.hivemq.cloud:8884/mqtt', {
-        username: 'radaradmin',
-        password: 'Radar123'
-      });
+  mqttClient = mqtt.connect('wss://ff09c766e4d3415f84deb7f0f0547cb5.s1.eu.hivemq.cloud:8884/mqtt', {
+    username: 'radaradmin',
+    password: 'Radar123'
+  });
 
-      // 2. Subscribe when successfully connected
-      mqttClient.on('connect', () => {
-        setConnection(true, "Live Link");
-        mqttClient.subscribe('radar/live'); // Make sure your Arduino also publishes to 'radar/live'
-      });
+  mqttClient.on('connect', () => {
+    setConnection(true, "Live Link");
+    // ✅ CRITICAL FIX: Subscribe to BOTH topics
+    mqttClient.subscribe('radar/live'); 
+    mqttClient.subscribe('radar/status'); 
+  });
 
-      // 3. Receive and parse data
-      mqttClient.on('message', (topic, message) => {
-        try {
-          const payload = JSON.parse(message.toString());
+  mqttClient.on('message', (topic, message) => {
+    try {
+      const payload = JSON.parse(message.toString());
 
-          // Update state with your payload variables
-          state.sweepAngle = normalizeAngle(Number(payload.sweep) || 0);
-          state.liveDistance = clamp(Number(payload.liveDistance || payload.dist) || 0, 0, Number(payload.maxDistance) || 200);
-          state.maxDistance = Number(payload.maxDistance) || 200;
-          state.alarm = Boolean(payload.alarm || payload.alrm);
-          state.lastMessage = Date.now();
-         if (
-             payload.liveDistance > 2 &&
-             payload.liveDistance < state.maxDistance
-            ) {
-
-         state.targets.push({
-             angle: normalizeAngle(Number(payload.sweep)),
-             distance: Number(payload.liveDistance),
-             timestamp: Date.now()
-            });
-}
-
-         const now = Date.now();
-
-        state.targets = state.targets.filter(
-           t => now - t.timestamp < 3000
-);
-          
-          // Trigger the visual and audio updates
-          updateHud();
-          if (state.alarm) playSound();
-          else stopSound();
-
-        } catch (error) {
-          console.log("Radar payload parse error", error);
+      // ✅ 1. Handle the 5-second Heartbeat
+      if (topic === 'radar/status') {
+        if (payload.status === "online") {
+          state.lastMessage = Date.now(); // Reset the offline timer
         }
-      });
+        return; // Stop processing, this isn't radar data
+      }
+
+      // ✅ 2. Handle the Live Radar Telemetry
+      if (topic === 'radar/live') {
+        state.sweepAngle = normalizeAngle(Number(payload.sweep) || 0);
+        state.liveDistance = clamp(Number(payload.liveDistance || payload.dist) || 0, 0, Number(payload.maxDistance) || 200);
+        state.maxDistance = Number(payload.maxDistance) || 200;
+        state.alarm = Boolean(payload.alarm || payload.alrm);
+        state.lastMessage = Date.now(); // Telemetry also resets the offline timer
+
+        if (payload.liveDistance > 2 && payload.liveDistance < state.maxDistance) {
+           state.targets.push({
+               angle: normalizeAngle(Number(payload.sweep)),
+               distance: Number(payload.liveDistance),
+               timestamp: Date.now()
+           });
+        }
+
+        const now = Date.now();
+        state.targets = state.targets.filter(t => now - t.timestamp < 3000);
+        
+        updateHud();
+        if (state.alarm) playSound();
+        else stopSound();
+      }
+
+    } catch (error) {
+      console.log("Radar payload parse error", error);
     }
+  });
+}
 
     function resizeCanvas() {
       const shell = document.querySelector(".radar-shell");
@@ -1128,13 +1130,14 @@ function connectSocket() {
     connectSocket();
     requestAnimationFrame(drawRadar);
     
-    setInterval(() => {
-    if(Date.now() - state.lastMessage > 5000){
+setInterval(() => {
+    // Allow 7 seconds before declaring offline to account for network latency
+    if(Date.now() - state.lastMessage > 7000){
         setConnection(false, "Offline");
     }else{
         setConnection(true, "Live Link");
     }
-},1000);
+}, 1000);
   </script>
 </body>
 </html>
