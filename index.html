@@ -478,7 +478,7 @@ const state = {
 
       alarmPlaying = true;
       sirenGain.gain.cancelScheduledValues(audioCtx.currentTime);
-      sirenGain.gain.setTargetAtTime(0.035, audioCtx.currentTime, 0.05);
+      sirenGain.gain.setTargetAtTime(1.0, audioCtx.currentTime, 0.05); // <-- NOW AT 100% VOLUME
       animateSiren();
     }
 
@@ -1094,7 +1094,7 @@ function connectSocket() {
 
     function drawRadar() {
       const now = performance.now();
-      state.displaySweepAngle = normalizeAngle(angleLerp(state.displaySweepAngle, state.sweepAngle, 0.22));
+      state.displaySweepAngle = normalizeAngle(angleLerp(state.displaySweepAngle, state.sweepAngle, 0.08));
       state.displayRange = lerp(state.displayRange, state.liveDistance, state.liveDistance > 0 ? 0.16 : 0.06);
 
       ctx.clearRect(0, 0, radarSize, radarSize);
